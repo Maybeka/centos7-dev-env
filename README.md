@@ -6,13 +6,13 @@
 
 ```sh
 git pull --ff-only
-python3 release.py build build/v1 --custom-url 'https://your-artifact-host/path'
+python3 release.py build build/v1
 ```
 
 - Neovim、ty、Micromamba 和字体从各自的固定发行地址下载。
 - Conda 依赖从 `locks/conda.json` 中的精确 URL 下载，随后用 Micromamba 从本地缓存装配。npm 依赖从 `locks/package-lock.json` 的地址下载，再用 npm 离线安装。
 - LazyVim 依赖从 `locks/plugins.json` 指定的 GitHub 仓库获取，缓存固定提交。
-- `locks/custom.json` 列出四项项目产物，包括 Rime、配置和 SlangServer、编译后的解析器及包装脚本。首次使用可把该目录的托管地址配置成 `--custom-url` 或 `CENTOS7_CUSTOM_URL`。也可直接复用现有的 `.cache/custom/`。四项资产对应独立文件。
+- `vendor/` 随 Git 检出提供四份自有产物，包含定制 Rime、配置和 SlangServer、编译后的解析器及包装脚本。构建按 `locks/custom.json` 校验这些文件。
 - 默认缓存目录为 `.cache/`。校验通过的缓存会直接复用。下载阶段可以先单独执行 `python3 release.py fetch`，复制缓存到构建机后执行 `python3 release.py build build/v1 --offline`。
 
 ## 部署
