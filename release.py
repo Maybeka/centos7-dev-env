@@ -4,8 +4,8 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
-import re
-import shlex
+import platform
+import sys
 import shutil
 import subprocess
 import tarfile
@@ -59,7 +59,10 @@ def files(root):
                 raise ValueError(f"symlink leaves the release: {name}")
             entries[name] = ["link", str(link)]
         elif path.is_file():
-            entries[name] = [digest(path), path.stat().st_mode & 0o777]
+            mode = path.stat().st_mode & 0o777
+            if platform.system() == "Windows":
+                mode = 0o755 if name == "install.sh" else 0o644
+            entries[name] = [digest(path), mode]
         elif not path.is_dir():
             raise ValueError(f"unsupported release entry: {name}")
     return entries
@@ -96,21 +99,34 @@ def require_new(path):
 
 
 def build(args):
+    args.portable = args.portable or platform.system() != "Linux" or platform.machine() != "x86_64"
+    if args.portable and sys.version_info < (3, 14):
+        raise ValueError("native Windows and portable builds require Python 3.14 or newer")
+    if args.portable and args.ai != ROOT / "ai":
+        raise ValueError("portable builds use the AI addon committed in the checkout")
     require_new(args.output)
     args.cache.mkdir(parents=True, exist_ok=True)
     font = cached(args.cache, FONT, FONT_SHA, url=None if args.offline else FONT_URL)
     with tempfile.TemporaryDirectory(dir=args.output.parent) as temp:
         work = Path(temp)
         release = work / "release"
-        components.assemble(args, work, release, cached, digest)
-        for name in ("install.sh", "PYTHON-LSP.md"):
-            shutil.copy2(ROOT / name, release / name)
-        addon = release / "ai-addon"
-        addon.mkdir()
-        for name in ("install.sh", "loader.lua", "README.md", "SHA256SUMS"):
-            shutil.copy2(args.ai / name, addon / name)
-        shutil.copytree(args.ai / "payload", addon / "payload", symlinks=True)
-        verify(addon)
+        if args.portable:
+            import portable
+            portable.assemble(args, release, cached, digest)
+            portable.addon(release / "ai-addon.tar.gz", ROOT)
+        else:
+            components.assemble(args, work, release, cached, digest)
+        (release / "install.sh").write_text((ROOT / "install.sh").read_text(encoding="utf-8"),
+                                            encoding="utf-8", newline="\n")
+        (release / "install.sh").chmod(0o755)
+        shutil.copy2(ROOT / "PYTHON-LSP.md", release / "PYTHON-LSP.md")
+        if not args.portable:
+            addon = release / "ai-addon"
+            addon.mkdir()
+            for name in ("install.sh", "loader.lua", "README.md", "SHA256SUMS"):
+                shutil.copy2(args.ai / name, addon / name)
+            shutil.copytree(args.ai / "payload", addon / "payload", symlinks=True)
+            verify(addon)
         fonts = release / "fonts"
         fonts.mkdir()
         with tarfile.open(font, "r:xz") as archive:
@@ -128,51 +144,6 @@ def build(args):
     print(f"Built {args.output}")
 
 
-REMOTE_BUILD = """set -eu
-cache="$HOME/.cache/centos7-dev-build"
-mkdir -p "$cache"
-work=$(mktemp -d "$cache/.build.XXXXXX")
-trap 'rm -rf -- "$work"' EXIT
-cd "$work"
-tar -xf -
-case "$1" in */*) export PATH="$(dirname -- "$1"):$PATH" ;; esac
-python=$1
-shift
-"$python" -B release.py build deploy --cache "$cache" "$@" >&2
-"$python" -B release.py pack deploy release.tar.gz >&2
-cat release.tar.gz
-"""
-
-
-def remote_build(args):
-    if not re.fullmatch(r"(?:[A-Za-z0-9_.-]+@)?[A-Za-z0-9_][A-Za-z0-9_.-]*", args.ssh):
-        raise ValueError("--ssh must be an SSH hostname or config alias, optionally with user@")
-    require_new(args.output)
-    signature = args.output.with_name(args.output.name + ".sha256")
-    require_new(signature)
-    git = ["git", "-C", str(ROOT)]
-    if subprocess.check_output([*git, "status", "--porcelain", "--untracked-files=no"], text=True):
-        raise ValueError("commit tracked changes before building a release over SSH")
-    remote_command = shlex.join(["bash", "-c", REMOTE_BUILD, "centos7-build", args.remote_python,
-                                 *(["--offline"] if args.offline else [])])
-    with tempfile.TemporaryDirectory(dir=args.output.parent) as temp:
-        source = Path(temp) / "source.tar"
-        archive = Path(temp) / "release.tar.gz"
-        # git archive preserves the Linux symlinks and modes recorded by Git,
-        # including when a Windows checkout represents symlinks as text files.
-        subprocess.run([*git, "archive", "--format=tar", "--output", str(source), "HEAD"], check=True)
-        with source.open("rb") as checkout, archive.open("wb") as result:
-            subprocess.run(["ssh", "-T", "-o", "BatchMode=yes", args.ssh, remote_command],
-                           stdin=checkout, stdout=result, check=True)
-        with tarfile.open(archive, "r:gz") as package:
-            if not {"centos7-dev-complete/install.sh", "centos7-dev-complete/SHA256SUMS"} <= set(package.getnames()):
-                raise ValueError("SSH builder returned an invalid deployment package")
-        checksum = digest(archive)
-        archive.rename(args.output)
-        signature.write_text(f"{checksum}  {args.output.name}\n")
-    print(f"Built over SSH: {args.output}")
-
-
 def pack(args):
     if args.output.is_relative_to(args.release) or (args.base and args.output.is_relative_to(args.base)):
         raise ValueError("write the package outside its input build directories")
@@ -180,12 +151,21 @@ def pack(args):
     sidecar = args.output.with_name(args.output.name + ".sha256")
     require_new(sidecar)
     current = verify(args.release)
+
+    def portable_modes(member):
+        if platform.system() == "Windows":
+            if member.isdir():
+                member.mode = 0o755
+            elif member.isfile():
+                member.mode = 0o755 if member.name.endswith("/install.sh") else 0o644
+        return member
+
     with tempfile.TemporaryDirectory(dir=args.output.parent) as temp:
         work = Path(temp)
         archive_path = work / args.output.name
         with tarfile.open(archive_path, "w:gz", compresslevel=3) as archive:
             if args.base is None:
-                archive.add(args.release, arcname="centos7-dev-complete")
+                archive.add(args.release, arcname="centos7-dev-complete", filter=portable_modes)
             else:
                 old = verify(args.base)
                 changed = sorted(name for name, entry in current.items() if old.get(name) != entry)
@@ -194,7 +174,7 @@ def pack(args):
                 delta.write_text(json.dumps(manifest, separators=(",", ":")))
                 archive.add(delta, arcname="delta.json")
                 for name in changed:
-                    archive.add(args.release / name, arcname=f"changed/{name}")
+                    archive.add(args.release / name, arcname=f"changed/{name}", filter=portable_modes)
                 print(f"{len(changed)} changed; {len(old.keys() - current.keys())} removed")
         checksum = digest(archive_path)
         archive_path.rename(args.output)
@@ -246,15 +226,11 @@ if __name__ == "__main__":
     builder = commands.add_parser("build")
     builder.add_argument("output", type=path)
     builder.add_argument("--ai", type=path, default=ROOT / "ai")
+    builder.add_argument("--portable", action="store_true", help="assemble without running Linux executables")
     fetcher = commands.add_parser("fetch")
     for command in (builder, fetcher):
         command.add_argument("--cache", type=path, default=ROOT / ".cache")
         command.add_argument("--offline", action="store_true")
-    remote = commands.add_parser("remote-build", help="build on Linux over SSH from a Windows or other checkout")
-    remote.add_argument("output", type=path, help="local output .tar.gz")
-    remote.add_argument("--ssh", required=True, metavar="[USER@]HOST")
-    remote.add_argument("--remote-python", default="python3", metavar="PATH")
-    remote.add_argument("--offline", action="store_true")
     packer = commands.add_parser("pack")
     packer.add_argument("release", type=path)
     packer.add_argument("output", type=path)
@@ -266,10 +242,11 @@ if __name__ == "__main__":
     args = parser.parse_args()
     try:
         if args.command == "fetch":
+            args.portable = platform.system() != "Linux" or platform.machine() != "x86_64"
             args.cache.mkdir(parents=True, exist_ok=True)
             cached(args.cache, FONT, FONT_SHA, url=None if args.offline else FONT_URL)
             components.collect(args, cached, digest)
         else:
-            {"build": build, "remote-build": remote_build, "pack": pack, "apply": apply}[args.command](args)
+            {"build": build, "pack": pack, "apply": apply}[args.command](args)
     except (OSError, ValueError, KeyError, tarfile.TarError, subprocess.SubprocessError) as error:
         parser.exit(1, f"{error}\n")
