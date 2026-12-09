@@ -4,21 +4,22 @@
 
 ## 构建
 
-首次把已验收的基础包导入缓存。原版基础包包括编辑器、工具、输入法及其定制配置。
+首次构建时，把已验收基础包的下载地址传给脚本。脚本会下载基础环境和 Nerd Fonts 官方字体归档，按固定 SHA-256 校验，再生成本地构建目录。可用环境变量 `CENTOS7_BASELINE_URL` 配置固定地址。
 
 ```sh
-python3 release.py build build/v1 \
-  --baseline /path/to/centos7-dev-complete-r3-sv-ad3921ba-slang-b30d0c7-ty1.1.0-public.tar
+python3 release.py build build/v1 --baseline-url 'https://your-artifact-host/path/to/base.tar'
 ```
 
-字体归档由脚本从 Nerd Fonts 官方发行下载一次。缓存默认放在项目的 `.cache/`，使用 SHA-256 核对命中的内容，命中时直接复用。下次拉取后可以完全离线构建到新的目录。
+基础整包包含编辑器、工具、输入法及其定制配置，目前需要提供可访问的托管地址。已经有本地基础包时，也可用 `--baseline /path/to/base.tar` 导入。
+
+缓存默认在项目的 `.cache/`，也可用 `--cache /path/to/cache` 指定持久路径。命中且校验通过的文件直接复用。后续构建可以完全离线。
 
 ```sh
 git pull --ff-only
 python3 release.py build build/v2 --offline
 ```
 
-可用 `--cache /path/to/cache` 指定持久缓存目录。基础整包需要首次用 `--baseline` 提供。编译器、词库及其他已验收产物从这份缓存整包取出。需要切换 AI 版本时，可使用 `--ai /path/to/unpacked-ai-release`。
+需要切换 AI 版本时，可使用 `--ai /path/to/unpacked-ai-release`。
 
 ## 部署
 

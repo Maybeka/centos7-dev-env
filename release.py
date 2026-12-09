@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import tarfile
@@ -29,6 +30,7 @@ def digest(path):
 def cached(cache, name, expected, *, source=None, url=None):
     destination = cache / name
     if destination.exists() and digest(destination) == expected:
+        print(f"Using cached {name}", flush=True)
         return destination
     if not source and not url:
         raise ValueError(f"missing or invalid cached artifact: {destination}")
@@ -37,6 +39,7 @@ def cached(cache, name, expected, *, source=None, url=None):
         if source:
             shutil.copyfile(source, staged)
         else:
+            print(f"Downloading {name}", flush=True)
             with urllib.request.urlopen(url, timeout=60) as response, staged.open("wb") as output:
                 shutil.copyfileobj(response, output)
         if digest(staged) != expected:
@@ -94,7 +97,12 @@ def require_new(path):
 def build(args):
     require_new(args.output)
     args.cache.mkdir(parents=True, exist_ok=True)
-    base = cached(args.cache, BASELINE, BASELINE_SHA, source=args.baseline)
+    baseline_url = None if args.offline else args.baseline_url or os.environ.get("CENTOS7_BASELINE_URL")
+    if baseline_url and not baseline_url.startswith(("https://", "http://")):
+        raise ValueError("--baseline-url must be an HTTP or HTTPS URL")
+    if not (args.cache / BASELINE).is_file() and not (args.baseline or baseline_url):
+        raise ValueError("configure --baseline-url or CENTOS7_BASELINE_URL, or seed the cache with --baseline")
+    base = cached(args.cache, BASELINE, BASELINE_SHA, source=args.baseline, url=baseline_url)
     font = cached(args.cache, FONT, FONT_SHA, url=None if args.offline else FONT_URL)
     # Copy only the released addon, excluding Git metadata and local files.
     with tempfile.TemporaryDirectory(dir=args.output.parent) as temp:
@@ -216,7 +224,9 @@ if __name__ == "__main__":
     builder = commands.add_parser("build")
     builder.add_argument("output", type=path)
     builder.add_argument("--cache", type=path, default=ROOT / ".cache")
-    builder.add_argument("--baseline", type=path)
+    sources = builder.add_mutually_exclusive_group()
+    sources.add_argument("--baseline", type=path, help="seed the cache from a local baseline archive")
+    sources.add_argument("--baseline-url", help="download URL for the pinned baseline archive")
     builder.add_argument("--ai", type=path, default=ROOT / "ai")
     builder.add_argument("--offline", action="store_true")
     packer = commands.add_parser("pack")
