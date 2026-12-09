@@ -1,0 +1,182 @@
+{
+  "rules": [
+    {
+      "id": "comment-restates-code",
+      "rule": "Flag any comment that restates what the line below it already says, or that explains a self-evident guard, early return, loop, or assignment. Comments must record a non-obvious 'why' (an API quirk, an indexing convention, an ordering constraint, a deliberate limitation). Examples to flag: '-- Clear the modified flag', '-- Loop over the messages', '-- Return early if there is no buffer'.",
+      "scope": [
+        "**/*.lua"
+      ],
+      "severity": "medium"
+    },
+    {
+      "id": "comment-density",
+      "rule": "Comment density must match the surrounding codebase, which averages fewer than one inline comment per 50 lines of Lua. Flag any new or modified Lua function that introduces more than roughly one inline comment per 20 lines of added code, and say which comments should be deleted.",
+      "scope": [
+        "**/*.lua"
+      ],
+      "severity": "low"
+    },
+    {
+      "id": "multi-line-rationale",
+      "rule": "A LuaCATS doc block description must be exactly one line. Flag any doc block whose description runs to two or more lines, or that contains rationale, usage examples, or background - that belongs in the commit message or PR description. Flag block comments used as file headers or section dividers in new files.",
+      "scope": [
+        "**/*.lua"
+      ],
+      "severity": "medium"
+    },
+    {
+      "id": "empty-annotations",
+      "rule": "Flag LuaCATS annotations that carry no information: a description line that only restates the function name, and inline explanations appended to '---@param' lines (rename the param instead). A '---@return nil' on a function that returns nothing is expected, not empty.",
+      "scope": [
+        "**/*.lua"
+      ],
+      "severity": "low"
+    },
+    {
+      "id": "commented-out-code",
+      "rule": "Flag any commented-out code left in the diff. It must be deleted.",
+      "scope": [
+        "**/*.lua"
+      ],
+      "severity": "medium"
+    },
+    {
+      "id": "naming-case",
+      "rule": "Naming conventions: snake_case for files, functions, locals and table keys; PascalCase for classes and LuaCATS type names; a leading underscore for internal functions on a module or class table (`M._diff`, `Chat:_submit_http`), but never on a `local function`, which is already private; SCREAMING_SNAKE_CASE only for module-level constants, never for a local declared inside a function.",
+      "scope": [
+        "**/*.lua"
+      ],
+      "severity": "medium"
+    },
+    {
+      "id": "explicit-names",
+      "rule": "Names must be explicit and domain-specific. Flag abbreviations ('pat' for 'pattern', 'res', 'tmp', 'obj') and generic placeholder names ('ctx', 'data', 'val', 'item', 'after') where a domain word applies ('permission', 'request', 'source', 'adapter', 'chat', 'from_row'). Suggest the concrete replacement.",
+      "scope": [
+        "**/*.lua"
+      ],
+      "severity": "medium"
+    },
+    {
+      "id": "function-names-are-verbs",
+      "rule": "Function names must start with a verb ('get_message', 'add_response', 'recover_headers'). Flag function names that are bare nouns, past participles ('extracted'), or prepositional phrases ('chat_with'). Boolean-returning helpers read as a question or state: has_*, is_*, should_*, can_*. Flag clever or poetic predicate names in favour of literal ones.",
+      "scope": [
+        "**/*.lua"
+      ],
+      "severity": "medium"
+    },
+    {
+      "id": "function-length",
+      "rule": "Functions must not exceed 50 lines.",
+      "scope": [
+        "**/*.lua"
+      ],
+      "severity": "medium"
+    },
+    {
+      "id": "table-argument",
+      "rule": "Functions take an `opts` table rather than a list of positional parameters. Default to `opts` alone. Only the object the function operates on may lead: `self`, `chat`, or a module's equivalent class instance such as a Background, Inline or DiffUI (add_system_prompt(chat, opts), ask_sync(background, opts)). Data never leads, even when it is what the function acts on: messages, content, a path, a buffer number, a tool's arguments all go in `opts`. A function with a single data parameter may take it positionally; once it needs a second, both go in `opts`. Flag any new or modified function that declares more than one positional parameter other than such an object or a trailing `callback`, and suggest the `opts` signature. An optional table is normalised on the first line with `opts = opts or {}`, or `vim.tbl_extend(\"force\", opts or {}, { ... })` when defaults are layered over it - flag an `opts` parameter that is read without being normalised. The shape is annotated inline on the @param, for example `---@param opts? { auto_submit?: boolean }`. Do not flag a function whose signature is fixed by its caller rather than by us: table.sort comparators, autocmd and keymap callbacks, vim.fs.dir's skip predicate, metamethods, and handlers passed to Neovim or libuv APIs.",
+      "scope": [
+        "lua/**/*.lua"
+      ],
+      "severity": "medium"
+    },
+    {
+      "id": "table-return",
+      "rule": "Functions return a table rather than multiple values: `return { target = target, full_target = full_target }`, not `return target, full_target`. The table is named for the whole result and its fields for the parts, so a call site reads `found.target` - flag a call site that stutters, such as `target.target`. Flag any new or modified function that returns two or more values, and suggest the table shape with its LuaCATS `---@return { ... }` annotation. Do not flag the error pair `return nil, err`, unpacking `pcall` as `local ok, result = pcall(...)`, or a function whose return shape is fixed by a Neovim or libuv API.",
+      "scope": [
+        "lua/**/*.lua"
+      ],
+      "severity": "medium"
+    },
+    {
+      "id": "no-globals",
+      "rule": "No module-level globals in plugin source. Use module-local state. (_G is expected inside tests running in a child Neovim process.)",
+      "scope": [
+        "lua/**/*.lua"
+      ],
+      "severity": "high"
+    },
+    {
+      "id": "error-handling",
+      "rule": "Fallible calls are wrapped in pcall, logged with log:error(), and return nil on failure.",
+      "scope": [
+        "lua/**/*.lua"
+      ],
+      "severity": "medium"
+    },
+    {
+      "id": "no-defensive-padding",
+      "rule": "Flag defensive code for conditions that cannot occur: validating a parameter every caller in the repo already supplies, nil-guarding a value the type annotation says is required, or adding a fallback path with no test that reaches it. This is a common LLM-generated pattern and it hides the real contract.",
+      "scope": [
+        "lua/**/*.lua"
+      ],
+      "severity": "medium"
+    },
+    {
+      "id": "file-path-helpers",
+      "rule": "Filesystem work must use the helpers in lua/codecompanion/utils/files.lua, and paths must be joined with vim.fs.joinpath - never string concatenation or a hardcoded '/' or '\\' separator.",
+      "scope": [
+        "lua/**/*.lua"
+      ],
+      "severity": "high"
+    },
+    {
+      "id": "adapter-model-access",
+      "rule": "Never read or assign `adapter.schema.model.default` directly - on Ollama and any `openai_compatible` adapter it holds a function. Read the model with `adapter_utils.model(adapter)`, or `adapter_utils.resolve_model(adapter)` where the HTTP round-trip it may cost is acceptable. Change it with `adapters.set_model({ adapter = adapter, model = ... })` or `adapters.resolve(name, { model = ... })`. An adapter reading its own `self.schema.model.default` inside its own definition file is fine.",
+      "scope": [
+        "lua/**/*.lua"
+      ],
+      "severity": "high"
+    },
+    {
+      "id": "docs-regenerated",
+      "rule": "The vimdoc in doc/codecompanion.txt is generated from the markdown pages with `make docs`. Flag a PR that changes any doc/**/*.md page without also changing doc/codecompanion.txt.",
+      "scope": [
+        "doc/**/*.md"
+      ],
+      "severity": "medium"
+    },
+    {
+      "id": "test-file-location",
+      "rule": "Test files mirror the source tree and are named test_<module>.lua: lua/codecompanion/interactions/chat/parser.lua is tested by tests/interactions/chat/test_parser.lua. Flag a new test file that adds a descriptive suffix for a subset of a module's behaviour (for example test_parser_resilience.lua) - those cases belong in the module's existing test file.",
+      "scope": [
+        "tests/**/*.lua"
+      ],
+      "severity": "low"
+    },
+    {
+      "id": "test-naming",
+      "rule": "Test case names follow T[\"<Subject>\"][\"<what it does>\"], where the case name is a short behavioural phrase completing 'it ...' - for example \"can load default tools\", \"system prompt is added first\", \"Cannot be added twice with the same id\". Flag narrative or prose-style case names such as \"an unterminated fence does not eat the next prompt\" and suggest a name matching the existing suite. Do not flag the casing or format of the Subject: \"Chat\", \"chat_make_title\" and \"accept_word()\" are all used in the suite. A pair of cases that pins down both sides of a behaviour may capitalise the contrasting words so they read as a pair - \"DOES NOT truncate a tool that is INSIDE the limit\" / \"truncates a tool that is OUTSIDE the limit\". This is expected, not a deviation from the suite.",
+      "scope": [
+        "tests/**/*.lua"
+      ],
+      "severity": "low"
+    },
+    {
+      "id": "test-substance",
+      "rule": "Flag tests that assert nothing meaningful: a schema compared against a mirror of itself, a shared utility's error simply passed through, or a case whose assertions pass whether or not the change under review is applied. Comprehensive-looking tests that never exercise the edge case are worse than none.",
+      "scope": [
+        "tests/**/*.lua"
+      ],
+      "severity": "medium"
+    },
+    {
+      "id": "no-ui-position-tests",
+      "rule": "Do not add tests for chat buffer cursor position, scrolling, or folds. These are verified by hand.",
+      "scope": [
+        "tests/**/*.lua"
+      ],
+      "severity": "low"
+    },
+    {
+      "id": "scope-creep",
+      "rule": "Flag changes outside the stated scope of the PR: unrelated reformatting, renames, or 'tidying' of code the change does not otherwise touch, and new files where the code could live in an existing one. Flag new documentation files that the PR description does not call for.",
+      "severity": "medium"
+    },
+    {
+      "id": "plain-language",
+      "rule": "Plain English in code, comments and commit messages. Flag jargon shortcuts such as 'no-op' in favour of saying what happens ('returns unchanged', 'does nothing', 'skipped because it was already handled'). Flag em dashes; use a plain dash.",
+      "severity": "low"
+    }
+  ]
+}

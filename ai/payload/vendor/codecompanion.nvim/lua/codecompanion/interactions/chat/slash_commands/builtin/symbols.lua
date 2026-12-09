@@ -1,0 +1,142 @@
+--[[
+Uses Tree-sitter to parse a given file and extract symbol types and names. Then
+displays those symbols in the chat buffer as references. To support tools,
+start and end lines are also included in the output.
+
+Heavily modified from the awesome Aerial.nvim plugin by stevearc:
+https://github.com/stevearc/aerial.nvim/blob/master/lua/aerial/backends/treesitter/init.lua
+--]]
+local config = require("codecompanion.config")
+local helpers = require("codecompanion.interactions.chat.helpers.symbols")
+local log = require("codecompanion.utils.log")
+local markdown = require("codecompanion.utils.markdown")
+local picker = require("codecompanion.providers.slash_commands.picker")
+local utils = require("codecompanion.utils")
+
+local fmt = string.format
+
+local CONSTANTS = {
+  NAME = "Symbols",
+  PROMPT = "Select symbol(s)",
+}
+
+---Return when no symbols query exists
+local function no_query(ft)
+  utils.notify(
+    fmt("There are no Tree-sitter symbol queries for `%s` files yet. Please consider making a PR", ft),
+    vim.log.levels.WARN
+  )
+end
+
+---Return when no symbols have been found
+local function no_symbols()
+  utils.notify("No symbols found in the given file", vim.log.levels.WARN)
+end
+
+local providers = picker.build_file_pickers({ prompt = CONSTANTS.PROMPT })
+
+---@class CodeCompanion.SlashCommand.Symbols: CodeCompanion.SlashCommand
+local SlashCommand = {}
+
+---@param args CodeCompanion.SlashCommandArgs
+function SlashCommand.new(args)
+  local self = setmetatable({
+    Chat = args.Chat,
+    config = args.config,
+    context = args.context,
+  }, { __index = SlashCommand })
+
+  return self
+end
+
+---Execute the slash command
+---@param SlashCommands CodeCompanion.SlashCommands
+---@return nil
+function SlashCommand:execute(SlashCommands)
+  if not config.can_send_code() and (self.config.opts and self.config.opts.contains_code) then
+    return log:warn("Sending of code has been disabled")
+  end
+  return SlashCommands:set_provider(self, providers)
+end
+
+---Output from the slash command in the chat buffer
+---@param selected table The selected item from the provider { relative_path = string, path = string }
+---@param opts? table
+---@return nil
+function SlashCommand:output(selected, opts)
+  if not config.can_send_code() and (self.config.opts and self.config.opts.contains_code) then
+    return log:warn("Sending of code has been disabled")
+  end
+  opts = opts or {}
+
+  local symbols, content, ft = helpers.extract_file_symbols(selected.path)
+
+  if not symbols then
+    return no_query(ft)
+  end
+
+  local symbol_descriptions = {}
+  local kinds = {
+    "Import",
+    "Enum",
+    "Module",
+    "Class",
+    "Struct",
+    "Interface",
+    "Method",
+    "Function",
+  }
+
+  for _, symbol in ipairs(symbols) do
+    if vim.tbl_contains(kinds, symbol.kind) then
+      table.insert(
+        symbol_descriptions,
+        fmt("- %s: `%s` (from line %s to %s)", symbol.kind:lower(), symbol.name, symbol.start_line, symbol.end_line)
+      )
+    end
+  end
+
+  if #symbol_descriptions == 0 then
+    return no_symbols()
+  end
+
+  local id = "<symbols>" .. (selected.relative_path or selected.path) .. "</symbols>"
+  content = table.concat(symbol_descriptions, "\n")
+
+  -- Workspaces allow the user to set their own custom description which should take priority
+  local description
+  if selected.description then
+    description = selected.description .. "\n" .. markdown.form_codeblock(content, { ft = ft })
+  else
+    description = fmt(
+      [[Here is a symbolic outline of the file `%s` (with filetype `%s`). I've also included the line numbers that each symbol starts and ends on in the file:
+
+%s
+
+Prompt the user if you need to see more than the symbolic outline.
+]],
+      selected.relative_path or selected.path,
+      ft,
+      content
+    )
+  end
+
+  self.Chat:add_message({
+    role = config.constants.USER_ROLE,
+    content = description,
+  }, { context = { id = id, path = selected.path }, visible = false })
+
+  self.Chat.context:add({
+    source = "slash_command",
+    name = "symbols",
+    id = id,
+  })
+
+  if opts.silent then
+    return
+  end
+
+  utils.notify(fmt("Added the symbols for `%s` to the chat", vim.fn.fnamemodify(selected.relative_path, ":t")))
+end
+
+return SlashCommand
