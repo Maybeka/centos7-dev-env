@@ -4,6 +4,8 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import re
+import shlex
 import shutil
 import subprocess
 import tarfile
@@ -126,6 +128,51 @@ def build(args):
     print(f"Built {args.output}")
 
 
+REMOTE_BUILD = """set -eu
+cache="$HOME/.cache/centos7-dev-build"
+mkdir -p "$cache"
+work=$(mktemp -d "$cache/.build.XXXXXX")
+trap 'rm -rf -- "$work"' EXIT
+cd "$work"
+tar -xf -
+case "$1" in */*) export PATH="$(dirname -- "$1"):$PATH" ;; esac
+python=$1
+shift
+"$python" -B release.py build deploy --cache "$cache" "$@" >&2
+"$python" -B release.py pack deploy release.tar.gz >&2
+cat release.tar.gz
+"""
+
+
+def remote_build(args):
+    if not re.fullmatch(r"(?:[A-Za-z0-9_.-]+@)?[A-Za-z0-9_][A-Za-z0-9_.-]*", args.ssh):
+        raise ValueError("--ssh must be an SSH hostname or config alias, optionally with user@")
+    require_new(args.output)
+    signature = args.output.with_name(args.output.name + ".sha256")
+    require_new(signature)
+    git = ["git", "-C", str(ROOT)]
+    if subprocess.check_output([*git, "status", "--porcelain", "--untracked-files=no"], text=True):
+        raise ValueError("commit tracked changes before building a release over SSH")
+    remote_command = shlex.join(["bash", "-c", REMOTE_BUILD, "centos7-build", args.remote_python,
+                                 *(["--offline"] if args.offline else [])])
+    with tempfile.TemporaryDirectory(dir=args.output.parent) as temp:
+        source = Path(temp) / "source.tar"
+        archive = Path(temp) / "release.tar.gz"
+        # git archive preserves the Linux symlinks and modes recorded by Git,
+        # including when a Windows checkout represents symlinks as text files.
+        subprocess.run([*git, "archive", "--format=tar", "--output", str(source), "HEAD"], check=True)
+        with source.open("rb") as checkout, archive.open("wb") as result:
+            subprocess.run(["ssh", "-T", "-o", "BatchMode=yes", args.ssh, remote_command],
+                           stdin=checkout, stdout=result, check=True)
+        with tarfile.open(archive, "r:gz") as package:
+            if not {"centos7-dev-complete/install.sh", "centos7-dev-complete/SHA256SUMS"} <= set(package.getnames()):
+                raise ValueError("SSH builder returned an invalid deployment package")
+        checksum = digest(archive)
+        archive.rename(args.output)
+        signature.write_text(f"{checksum}  {args.output.name}\n")
+    print(f"Built over SSH: {args.output}")
+
+
 def pack(args):
     if args.output.is_relative_to(args.release) or (args.base and args.output.is_relative_to(args.base)):
         raise ValueError("write the package outside its input build directories")
@@ -203,6 +250,11 @@ if __name__ == "__main__":
     for command in (builder, fetcher):
         command.add_argument("--cache", type=path, default=ROOT / ".cache")
         command.add_argument("--offline", action="store_true")
+    remote = commands.add_parser("remote-build", help="build on Linux over SSH from a Windows or other checkout")
+    remote.add_argument("output", type=path, help="local output .tar.gz")
+    remote.add_argument("--ssh", required=True, metavar="[USER@]HOST")
+    remote.add_argument("--remote-python", default="python3", metavar="PATH")
+    remote.add_argument("--offline", action="store_true")
     packer = commands.add_parser("pack")
     packer.add_argument("release", type=path)
     packer.add_argument("output", type=path)
@@ -218,6 +270,6 @@ if __name__ == "__main__":
             cached(args.cache, FONT, FONT_SHA, url=None if args.offline else FONT_URL)
             components.collect(args, cached, digest)
         else:
-            {"build": build, "pack": pack, "apply": apply}[args.command](args)
+            {"build": build, "remote-build": remote_build, "pack": pack, "apply": apply}[args.command](args)
     except (OSError, ValueError, KeyError, tarfile.TarError, subprocess.SubprocessError) as error:
         parser.exit(1, f"{error}\n")
