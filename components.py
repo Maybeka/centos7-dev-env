@@ -23,7 +23,9 @@ PUBLIC = {
         "https://releases.astral.sh/github/ty/releases/download/1.1.0/ty-x86_64-unknown-linux-musl.tar.gz",
         "8e509dbf97207fa1cf58641b7ab521e82d94c4577e64c2c2fab78001c5f85a70"),
 }
-LOCKS = Path(__file__).resolve().parent / "locks"
+ROOT = Path(__file__).resolve().parent
+LOCKS = ROOT / "locks"
+VENDOR = ROOT / "vendor"
 
 
 def lock_json(name):
@@ -51,20 +53,23 @@ def plugin_checkout(cache, name, record, offline):
     return repository
 
 
-def collect(args, cached):
+def verify_vendor(digest):
+    for name, expected in lock_json("custom.json").items():
+        archive = VENDOR / name
+        if not archive.is_file() or digest(archive) != expected:
+            raise ValueError(f"missing or changed bundled artifact: {archive}")
+
+
+def collect(args, cached, digest):
     cache = args.cache
     offline = args.offline
-    custom_url = args.custom_url or os.environ.get("CENTOS7_CUSTOM_URL")
-    custom_sources = lock_json("custom.json")
+    verify_vendor(digest)
     conda_sources = lock_json("conda.json")
     npm_sources = lock_json("package-lock.json")["packages"]
     plugins = lock_json("plugins.json")
     entries = []
     for name, (url, sha) in PUBLIC.items():
         entries.append(("public", name, sha, url, "sha256"))
-    for name, sha in custom_sources.items():
-        url = f"{custom_url.rstrip('/')}/{name}" if custom_url else None
-        entries.append(("custom", name, sha, url, "sha256"))
     for item in conda_sources:
         entries.append(("conda", Path(urlsplit(item["url"]).path).name,
                         item["sha256"], item["url"], "sha256"))
@@ -77,13 +82,8 @@ def collect(args, cached):
         digest = base64.b64decode(encoded, validate=True).hex()
         entries.append(("npm", digest + ".tgz", digest, item["resolved"], algorithm))
 
-    for category in ("public", "custom", "conda", "npm"):
+    for category in ("public", "conda", "npm"):
         (cache / category).mkdir(parents=True, exist_ok=True)
-    if not custom_url:
-        missing = [name for name in custom_sources if not (cache / "custom" / name).is_file()]
-        if missing:
-            raise ValueError("set --custom-url for project-built inputs missing from cache: " + ", ".join(missing))
-
     def fetch(entry):
         category, name, sha, url, algorithm = entry
         seed = cache / name  # Reuse files fetched by the previous build workflow.
@@ -111,10 +111,10 @@ def create_archive(directory, output):
 def assemble(args, work, release, cached, digest):
     if platform.system() != "Linux" or platform.machine() != "x86_64":
         raise ValueError("component assembly requires Linux x86_64; use fetch to prepare the cache elsewhere")
-    packages, npm_packages, plugins = collect(args, cached)
+    packages, npm_packages, plugins = collect(args, cached, digest)
     cache = args.cache
     public = cache / "public"
-    custom = cache / "custom"
+    custom = VENDOR
     payload = release / "payload"
     payload.mkdir(parents=True)
     for pattern in ("*project-acceptance*", "*dev-rime*"):

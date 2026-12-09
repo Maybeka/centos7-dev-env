@@ -202,7 +202,6 @@ if __name__ == "__main__":
     fetcher = commands.add_parser("fetch")
     for command in (builder, fetcher):
         command.add_argument("--cache", type=path, default=ROOT / ".cache")
-        command.add_argument("--custom-url", help="base URL serving the four project-built assets")
         command.add_argument("--offline", action="store_true")
     packer = commands.add_parser("pack")
     packer.add_argument("release", type=path)
@@ -217,7 +216,7 @@ if __name__ == "__main__":
         if args.command == "fetch":
             args.cache.mkdir(parents=True, exist_ok=True)
             cached(args.cache, FONT, FONT_SHA, url=None if args.offline else FONT_URL)
-            components.collect(args, cached)
+            components.collect(args, cached, digest)
         else:
             {"build": build, "pack": pack, "apply": apply}[args.command](args)
     except (OSError, ValueError, KeyError, tarfile.TarError, subprocess.SubprocessError) as error:

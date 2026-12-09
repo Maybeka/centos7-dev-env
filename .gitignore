@@ -3,3 +3,5 @@ build/
 *.tar.gz
 *.tar.gz.sha256
 __pycache__/
+
+!/vendor/*.tar.gz
