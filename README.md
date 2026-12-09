@@ -1,25 +1,19 @@
 # CentOS 7 开发环境构建、部署和打包
 
-仓库提供流水线和完整的 AI／CCR v0.1.7 插件目录。基础环境沿用已验收的 CentOS 7.9 整包，构建时在本地组合并将字体切换到 JetBrainsMono NL Nerd Font Mono 3.4.0。构建脚本使用 Python 3.12 或更新版本。
+仓库提供完整的 CentOS 7.9 构建流程和 AI／CCR v0.1.7 插件。构建把锁定的依赖和项目产物组合到可直接部署的目录，终端字体使用 JetBrainsMono NL Nerd Font Mono 3.4.0。构建需要 Linux x86_64 和 Python 3.12 或更新版本。依赖下载也可在其他平台提前执行。
 
-## 构建
-
-首次构建时，把已验收基础包的下载地址传给脚本。脚本会下载基础环境和 Nerd Fonts 官方字体归档，按固定 SHA-256 校验，再生成本地构建目录。可用环境变量 `CENTOS7_BASELINE_URL` 配置固定地址。
-
-```sh
-python3 release.py build build/v1 --baseline-url 'https://your-artifact-host/path/to/base.tar'
-```
-
-基础整包包含编辑器、工具、输入法及其定制配置，目前需要提供可访问的托管地址。已经有本地基础包时，也可用 `--baseline /path/to/base.tar` 导入。
-
-缓存默认在项目的 `.cache/`，也可用 `--cache /path/to/cache` 指定持久路径。命中且校验通过的文件直接复用。后续构建可以完全离线。
+## 下载和构建
 
 ```sh
 git pull --ff-only
-python3 release.py build build/v2 --offline
+python3 release.py build build/v1 --custom-url 'https://your-artifact-host/path'
 ```
 
-需要切换 AI 版本时，可使用 `--ai /path/to/unpacked-ai-release`。
+- Neovim、ty、Micromamba 和字体从各自的固定发行地址下载。
+- Conda 依赖从 `locks/conda.json` 中的精确 URL 下载，随后用 Micromamba 从本地缓存装配。npm 依赖从 `locks/package-lock.json` 的地址下载，再用 npm 离线安装。
+- LazyVim 依赖从 `locks/plugins.json` 指定的 GitHub 仓库获取，缓存固定提交。
+- `locks/custom.json` 列出四项项目产物，包括 Rime、配置和 SlangServer、编译后的解析器及包装脚本。首次使用可把该目录的托管地址配置成 `--custom-url` 或 `CENTOS7_CUSTOM_URL`。也可直接复用现有的 `.cache/custom/`。四项资产对应独立文件。
+- 默认缓存目录为 `.cache/`。校验通过的缓存会直接复用。下载阶段可以先单独执行 `python3 release.py fetch`，复制缓存到构建机后执行 `python3 release.py build build/v1 --offline`。
 
 ## 部署
 

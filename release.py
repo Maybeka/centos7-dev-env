@@ -3,16 +3,15 @@
 import argparse
 import hashlib
 import json
-import os
 from pathlib import Path
 import shutil
+import subprocess
 import tarfile
 import tempfile
 import urllib.request
+import components
 
 
-BASELINE = "centos7-dev-complete-r3-sv-ad3921ba-slang-b30d0c7-ty1.1.0-public.tar"
-BASELINE_SHA = "0827260f449e98e3e54678d07afaa7c8587d9b4118648a615143eedd6dc77459"
 FONT = "JetBrainsMono-3.4.0.tar.xz"
 FONT_URL = "https://github.com/ryanoasis/nerd-fonts/releases/download/v3.4.0/JetBrainsMono.tar.xz"
 FONT_SHA = "ef552a3e638f25125c6ad4c51176a6adcdce295ab1d2ffacf0db060caf8c1582"
@@ -22,14 +21,14 @@ FONT_FILES = {"OFL.txt"} | {
 ROOT = Path(__file__).resolve().parent
 
 
-def digest(path):
+def digest(path, algorithm="sha256"):
     with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
+        return hashlib.file_digest(stream, algorithm).hexdigest()
 
 
-def cached(cache, name, expected, *, source=None, url=None):
+def cached(cache, name, expected, *, source=None, url=None, algorithm="sha256"):
     destination = cache / name
-    if destination.exists() and digest(destination) == expected:
+    if destination.exists() and digest(destination, algorithm) == expected:
         print(f"Using cached {name}", flush=True)
         return destination
     if not source and not url:
@@ -42,7 +41,7 @@ def cached(cache, name, expected, *, source=None, url=None):
             print(f"Downloading {name}", flush=True)
             with urllib.request.urlopen(url, timeout=60) as response, staged.open("wb") as output:
                 shutil.copyfileobj(response, output)
-        if digest(staged) != expected:
+        if digest(staged, algorithm) != expected:
             raise ValueError(f"checksum mismatch: {name}")
         staged.replace(destination)
     return destination
@@ -97,20 +96,13 @@ def require_new(path):
 def build(args):
     require_new(args.output)
     args.cache.mkdir(parents=True, exist_ok=True)
-    baseline_url = None if args.offline else args.baseline_url or os.environ.get("CENTOS7_BASELINE_URL")
-    if baseline_url and not baseline_url.startswith(("https://", "http://")):
-        raise ValueError("--baseline-url must be an HTTP or HTTPS URL")
-    if not (args.cache / BASELINE).is_file() and not (args.baseline or baseline_url):
-        raise ValueError("configure --baseline-url or CENTOS7_BASELINE_URL, or seed the cache with --baseline")
-    base = cached(args.cache, BASELINE, BASELINE_SHA, source=args.baseline, url=baseline_url)
     font = cached(args.cache, FONT, FONT_SHA, url=None if args.offline else FONT_URL)
-    # Copy only the released addon, excluding Git metadata and local files.
     with tempfile.TemporaryDirectory(dir=args.output.parent) as temp:
         work = Path(temp)
-        with tarfile.open(base) as archive:
-            archive.extractall(work, filter="data")
-        release = work / BASELINE.removesuffix(".tar")
-        verify(release)
+        release = work / "release"
+        components.assemble(args, work, release, cached, digest)
+        for name in ("install.sh", "PYTHON-LSP.md"):
+            shutil.copy2(ROOT / name, release / name)
         addon = release / "ai-addon"
         addon.mkdir()
         for name in ("install.sh", "loader.lua", "README.md", "SHA256SUMS"):
@@ -118,8 +110,7 @@ def build(args):
         shutil.copytree(args.ai / "payload", addon / "payload", symlinks=True)
         verify(addon)
         fonts = release / "fonts"
-        for path in fonts.glob("*.ttf"):
-            path.unlink()
+        fonts.mkdir()
         with tarfile.open(font, "r:xz") as archive:
             wanted = {Path(item.name).name: item for item in archive if item.isfile()
                       and Path(item.name).name in FONT_FILES}
@@ -128,22 +119,6 @@ def build(args):
             for name, item in wanted.items():
                 with archive.extractfile(item) as source, (fonts / name).open("wb") as target:
                     shutil.copyfileobj(source, target)
-        installer = release / "install.sh"
-        source = installer.read_text()
-        anchor = 'font_dir="$HOME/.local/share/fonts/centos7-dev-jetbrains-mono-nf-3.4.0"'
-        if source.count(anchor) != 1:
-            raise ValueError("unexpected baseline installer")
-        source = source.replace(anchor,
-            'bash "$bundle/ai-addon/install.sh" "$release/centos7-lazyvim"\n\n'
-            'font_dir="$HOME/.local/share/fonts/centos7-dev-jetbrains-mono-nl-nf-3.4.0"')
-        source = source.replace("JetBrainsMono Nerd Font Mono", "JetBrainsMonoNL Nerd Font Mono")
-        source = source.replace("replace_nvim=false", "replace_nvim=false\nset_terminal_font=false", 1)
-        source = source.replace("        --replace-nvim) replace_nvim=true ;;",
-            "        --replace-nvim) replace_nvim=true ;;\n        --set-terminal-font) set_terminal_font=true ;;", 1)
-        source = source.replace("[--replace-nvim]", "[--replace-nvim] [--set-terminal-font]", 1)
-        source = source.replace('if [[ -n ${DBUS_SESSION_BUS_ADDRESS:-} ]]',
-                                'if "$set_terminal_font" && [[ -n ${DBUS_SESSION_BUS_ADDRESS:-} ]]', 1)
-        installer.write_text(source)
         shutil.copy2(ROOT / "DEPLOY.md", release / "README.md")
         update_checksums(release)
         verify(release)
@@ -223,12 +198,12 @@ if __name__ == "__main__":
     commands = parser.add_subparsers(dest="command", required=True)
     builder = commands.add_parser("build")
     builder.add_argument("output", type=path)
-    builder.add_argument("--cache", type=path, default=ROOT / ".cache")
-    sources = builder.add_mutually_exclusive_group()
-    sources.add_argument("--baseline", type=path, help="seed the cache from a local baseline archive")
-    sources.add_argument("--baseline-url", help="download URL for the pinned baseline archive")
     builder.add_argument("--ai", type=path, default=ROOT / "ai")
-    builder.add_argument("--offline", action="store_true")
+    fetcher = commands.add_parser("fetch")
+    for command in (builder, fetcher):
+        command.add_argument("--cache", type=path, default=ROOT / ".cache")
+        command.add_argument("--custom-url", help="base URL serving the four project-built assets")
+        command.add_argument("--offline", action="store_true")
     packer = commands.add_parser("pack")
     packer.add_argument("release", type=path)
     packer.add_argument("output", type=path)
@@ -239,6 +214,11 @@ if __name__ == "__main__":
     unpacker.add_argument("output", type=path)
     args = parser.parse_args()
     try:
-        {"build": build, "pack": pack, "apply": apply}[args.command](args)
-    except (OSError, ValueError, KeyError, tarfile.TarError) as error:
+        if args.command == "fetch":
+            args.cache.mkdir(parents=True, exist_ok=True)
+            cached(args.cache, FONT, FONT_SHA, url=None if args.offline else FONT_URL)
+            components.collect(args, cached)
+        else:
+            {"build": build, "pack": pack, "apply": apply}[args.command](args)
+    except (OSError, ValueError, KeyError, tarfile.TarError, subprocess.SubprocessError) as error:
         parser.exit(1, f"{error}\n")
