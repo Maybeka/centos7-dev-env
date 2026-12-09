@@ -1,0 +1,69 @@
+local helpers = require("codecompanion.adapters.acp.helpers")
+
+---@class CodeCompanion.ACPAdapter.ClaudeCode: CodeCompanion.ACPAdapter
+return {
+  name = "claude_code",
+  formatted_name = "Claude Code",
+  type = "acp",
+  roles = {
+    llm = "assistant",
+    user = "user",
+  },
+  opts = {
+    vision = true,
+  },
+  commands = {
+    default = {
+      "claude-agent-acp",
+    },
+    yolo = {
+      "claude-agent-acp",
+      "--yolo",
+    },
+  },
+  defaults = {
+    mcpServers = {},
+    timeout = 20000, -- 20 seconds
+  },
+  env = {
+    CLAUDE_CODE_OAUTH_TOKEN = "CLAUDE_CODE_OAUTH_TOKEN",
+  },
+  parameters = {
+    protocolVersion = 1,
+    clientCapabilities = {
+      fs = { readTextFile = true, writeTextFile = true },
+    },
+    clientInfo = {
+      name = "CodeCompanion.nvim",
+      version = "1.0.0",
+    },
+  },
+  handlers = {
+    lifecycle = {
+      ---@param self CodeCompanion.ACPAdapter
+      ---@return boolean
+      setup = function(self)
+        if self.env_replaced.CLAUDE_CODE_OAUTH_TOKEN == "CLAUDE_CODE_OAUTH_TOKEN" then
+          self.env_replaced.CLAUDE_CODE_OAUTH_TOKEN = nil
+        end
+        return true
+      end,
+
+      ---Manually handle authentication
+      ---@param self CodeCompanion.ACPAdapter
+      ---@return boolean
+      auth = function(self)
+        local token = self.env_replaced.CLAUDE_CODE_OAUTH_TOKEN
+        if token and token ~= "" then
+          vim.env.CLAUDE_CODE_OAUTH_TOKEN = token
+          return true
+        end
+        return false
+      end,
+    },
+
+    request = {
+      build_messages = helpers.build_messages,
+    },
+  },
+}

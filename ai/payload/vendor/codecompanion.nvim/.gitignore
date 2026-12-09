@@ -1,0 +1,68 @@
+# Compiled Lua sources
+luac.out
+
+# luarocks build files
+*.src.rock
+*.zip
+*.tar.gz
+
+# Object files
+*.o
+*.os
+*.ko
+*.obj
+*.elf
+
+# Precompiled Headers
+*.gch
+*.pch
+
+# Libraries
+*.lib
+*.a
+*.la
+*.lo
+*.def
+*.exp
+
+# Shared objects (inc. Windows DLLs)
+*.dll
+*.so
+*.so.*
+*.dylib
+
+# Executables
+*.exe
+*.out
+*.app
+*.i*86
+*.x86_64
+*.hex
+
+# Testing
+.env
+config.local.lua
+
+# Macos
+.DS_Store
+
+# vitepress
+doc/.vitepress/dist
+doc/.vitepress/cache
+doc/tags*
+doc/node_modules
+
+.codecompanion.lua
+.n8n
+.claude/*
+!.claude/settings.json
+!.claude/skills/
+.direnv/
+.testenv/
+.repro/
+deps/
+todo.md
+/media
+/examples
+/memories
+chroma.log
