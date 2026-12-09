@@ -60,7 +60,13 @@ def verify_vendor(digest):
             raise ValueError(f"missing or changed bundled artifact: {archive}")
 
 
+def npm_artifact_name(item):
+    _, encoded = item["integrity"].split("-", 1)
+    return base64.b64decode(encoded, validate=True).hex() + ".tgz"
+
+
 def collect(args, cached, digest):
+
     cache = args.cache
     offline = args.offline
     verify_vendor(digest)
@@ -69,6 +75,8 @@ def collect(args, cached, digest):
     plugins = lock_json("plugins.json")
     entries = []
     for name, (url, sha) in PUBLIC.items():
+        if getattr(args, "portable", False) and name.startswith("micromamba"):
+            continue
         entries.append(("public", name, sha, url, "sha256"))
     for item in conda_sources:
         entries.append(("conda", Path(urlsplit(item["url"]).path).name,
@@ -80,7 +88,7 @@ def collect(args, cached, digest):
             continue
         algorithm, encoded = item["integrity"].split("-", 1)
         digest = base64.b64decode(encoded, validate=True).hex()
-        entries.append(("npm", digest + ".tgz", digest, item["resolved"], algorithm))
+        entries.append(("npm", npm_artifact_name(item), digest, item["resolved"], algorithm))
 
     for category in ("public", "conda", "npm"):
         (cache / category).mkdir(parents=True, exist_ok=True)

@@ -42,7 +42,14 @@ installer="$release/centos7-dev/bin/centos7-dev"
 "$installer" nvim-tools-install "$bundle/payload/centos7-dev-editor-tools-x86_64-no-nim-sv-ad3921ba.tar.gz" "$release/centos7-lazyvim/tools"
 "$installer" rime-install "$bundle/payload/centos7-dev-rime-x86_64.tar.gz" "$release/rime"
 
-bash "$bundle/ai-addon/install.sh" "$release/centos7-lazyvim"
+if [[ -f $bundle/ai-addon.tar.gz ]]; then
+    mkdir -p "$release/.addon-stage"
+    tar -xzf "$bundle/ai-addon.tar.gz" -C "$release/.addon-stage"
+    bash "$release/.addon-stage/ai/install.sh" "$release/centos7-lazyvim"
+    rm -rf -- "$release/.addon-stage"
+else
+    bash "$bundle/ai-addon/install.sh" "$release/centos7-lazyvim"
+fi
 
 font_dir="$HOME/.local/share/fonts/centos7-dev-jetbrains-mono-nl-nf-3.4.0"
 install -d -- "$font_dir"
