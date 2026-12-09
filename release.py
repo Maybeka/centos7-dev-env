@@ -129,8 +129,14 @@ def build(args):
             'bash "$bundle/ai-addon/install.sh" "$release/centos7-lazyvim"\n\n'
             'font_dir="$HOME/.local/share/fonts/centos7-dev-jetbrains-mono-nl-nf-3.4.0"')
         source = source.replace("JetBrainsMono Nerd Font Mono", "JetBrainsMonoNL Nerd Font Mono")
+        source = source.replace("replace_nvim=false", "replace_nvim=false\nset_terminal_font=false", 1)
+        source = source.replace("        --replace-nvim) replace_nvim=true ;;",
+            "        --replace-nvim) replace_nvim=true ;;\n        --set-terminal-font) set_terminal_font=true ;;", 1)
+        source = source.replace("[--replace-nvim]", "[--replace-nvim] [--set-terminal-font]", 1)
+        source = source.replace('if [[ -n ${DBUS_SESSION_BUS_ADDRESS:-} ]]',
+                                'if "$set_terminal_font" && [[ -n ${DBUS_SESSION_BUS_ADDRESS:-} ]]', 1)
         installer.write_text(source)
-        shutil.copy2(ROOT / "DEPLOY.md", release / "DEPLOY.md")
+        shutil.copy2(ROOT / "DEPLOY.md", release / "README.md")
         update_checksums(release)
         verify(release)
         release.rename(args.output)
